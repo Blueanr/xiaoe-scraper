@@ -56,7 +56,7 @@ class DownloadTests(unittest.IsolatedAsyncioTestCase):
             (folder / '02_lesson2.mp4').write_text('existing')
             dl = XiaoeDownloader(items, folder, concurrency=2, log=lambda _: None,
                                  progress=lambda done, total: progress.append((done, total)))
-            with patch.object(dl, '_get_playlist', side_effect=lambda ctx, url: url) as playlists, \
+            with patch.object(dl, '_get_playlist', side_effect=lambda ctx, url: (url, '')) as playlists, \
                     patch.object(dl, '_ffmpeg', fetch):
                 stats = await asyncio.wait_for(dl._download_items(None), timeout=3)
             self.assertEqual(peak, 2)
@@ -83,7 +83,7 @@ class DownloadTests(unittest.IsolatedAsyncioTestCase):
         with TemporaryDirectory() as directory:
             items = [dict(name='lesson', video_url=str(i)) for i in range(8)]
             dl = XiaoeDownloader(items, directory, concurrency=3, log=lambda _: None)
-            with patch.object(dl, '_get_playlist', side_effect=lambda ctx, url: url), \
+            with patch.object(dl, '_get_playlist', side_effect=lambda ctx, url: (url, '')), \
                     patch.object(dl, '_ffmpeg', fetch):
                 task = asyncio.create_task(dl._download_items(None))
                 await asyncio.wait_for(ready.wait(), timeout=3)

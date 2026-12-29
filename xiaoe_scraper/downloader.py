@@ -10,10 +10,14 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 from urllib.parse import urlsplit
 
-from playwright.async_api import async_playwright, BrowserContext, TimeoutError as PlaywrightTimeout
+import aiohttp
+from playwright.async_api import async_playwright, BrowserContext, Error as PlaywrightError, TimeoutError as PlaywrightTimeout
+
+from .hls import DEFAULT_SEGMENTS, MAX_SEGMENTS, TOTAL_CONNECTIONS, media_playlist, stage_playlist
 
 if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -43,6 +47,7 @@ class XiaoeDownloader:
         concurrency: int = DEFAULT_CONCURRENCY,
         log: Callable[[str], None] = print,
         progress: Callable[[int, int], None] | None = None,
+        segments: int = DEFAULT_SEGMENTS,
     ):
         self.items = items
         self.output_dir = Path(output_dir)
@@ -50,6 +55,9 @@ class XiaoeDownloader:
         if not isinstance(concurrency, int) or not 1 <= concurrency <= MAX_CONCURRENCY:
             raise ValueError(f'并发数必须是 1 到 {MAX_CONCURRENCY} 之间的整数。')
         self.concurrency = concurrency
+        if not isinstance(segments, int) or not 1 <= segments <= MAX_SEGMENTS:
+            raise ValueError(f'分片并发数必须是 1 到 {MAX_SEGMENTS} 之间的整数。')
+        self.segments = segments
         self.log = log
         self.progress = progress
 
@@ -73,34 +81,40 @@ class XiaoeDownloader:
             return stats
         started = monotonic()
         slots = min(self.concurrency, total)
-        self.log(f'同时下载最多 {slots} 个视频，共 {total} 个视频。')
+        self.log(f'共 {total} 个视频，同时下载最多 {slots} 个视频，每个视频最多 {self.segments} 个并发分片。')
         # Workers share one event loop. Only open one player at a time in the
         # signed-in browser; release the lock before starting each FFmpeg job.
         player = asyncio.Lock()
         pending = enumerate(self.items, start=1)
 
-        async def worker():
+        async def worker(session):
             for index, item in pending:
-                result = await self._download_one(ctx, player, index, item)
+                result = await self._download_one(ctx, player, session, index, item)
                 stats[result] += 1
                 if self.progress:
                     self.progress(sum(stats.values()), total)
 
-        tasks = [asyncio.create_task(worker()) for _ in range(slots)]
-        try:
-            await asyncio.gather(*tasks)
-        finally:
-            # Drain every worker before disconnecting the shared CDP session.
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+        async with aiohttp.ClientSession(
+            connector=aiohttp.TCPConnector(limit=TOTAL_CONNECTIONS),
+            timeout=aiohttp.ClientTimeout(total=90, sock_connect=10, sock_read=30),
+            cookie_jar=aiohttp.DummyCookieJar(),
+        ) as session:
+            tasks = [asyncio.create_task(worker(session)) for _ in range(slots)]
+            try:
+                await asyncio.gather(*tasks)
+            finally:
+                # Drain every worker before disconnecting the shared CDP session.
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
 
         self.log(f"下载结束：成功 {stats['success']}，失败 {stats['failed']}，"
                  f"跳过 {stats['skipped']}，耗时 {monotonic() - started:.1f} 秒")
         return stats
 
-    async def _download_one(self, ctx: BrowserContext, player: asyncio.Lock, index: int, item: dict) -> str:
+    async def _download_one(self, ctx: BrowserContext, player: asyncio.Lock, session: aiohttp.ClientSession,
+                            index: int, item: dict) -> str:
         name = item.get('name') or f'video_{index}'
         label = f'[{index}/{len(self.items)}] {name}'
         try:
@@ -112,9 +126,21 @@ class XiaoeDownloader:
                 raise ValueError('清单缺少 video_url，请重新提取课程目录。')
             async with player:
                 self.log(f'{label} 正在获取播放列表…')
-                playlist = await self._get_playlist(ctx, item['video_url'])
-            self.log(f'{label} 开始下载')
-            ok = await self._ffmpeg(playlist, out, lambda msg: self.log(f'{label} {msg}'))
+                url, text = await self._get_playlist(ctx, item['video_url'])
+
+            def log(message):
+                self.log(f'{label} {message}')
+
+            playlist = media_playlist(url, text) if self.segments > 1 else None
+            if playlist is None:
+                log('使用 FFmpeg 直接下载' if self.segments == 1 else '该播放列表不支持分片并发，使用 FFmpeg 直接下载')
+                ok = await self._ffmpeg(url, out, log)
+            else:
+                started = monotonic()
+                with TemporaryDirectory(dir=self.output_dir, prefix='.hls-') as folder:
+                    manifest = await stage_playlist(session, playlist, Path(folder), self.segments, log)
+                    log('分片已下载，正在封装 MP4…')
+                    ok = await self._ffmpeg(str(manifest.resolve()), out, log, started=started)
             return 'success' if ok else 'failed'
         except PlaywrightTimeout:
             self.log(f'{label} 未加载播放列表，请检查网络并确认当前账号能播放此视频。')
@@ -127,7 +153,7 @@ class XiaoeDownloader:
     # ------------------------------------------------------------------
 
     @staticmethod
-    async def _get_playlist(ctx: BrowserContext, url: str) -> str:
+    async def _get_playlist(ctx: BrowserContext, url: str) -> tuple[str, str]:
         page = await ctx.new_page()
         try:
             async with page.expect_response(
@@ -135,18 +161,26 @@ class XiaoeDownloader:
                 timeout=30000,
             ) as playlist:
                 await page.goto(url, wait_until='domcontentloaded', timeout=30000)
-            return (await playlist.value).url
+            response = await playlist.value
+            try:
+                text = await asyncio.wait_for(response.text(), timeout=10)
+            except (PlaywrightError, asyncio.TimeoutError, UnicodeError):
+                text = ''  # FFmpeg can still fetch the original playlist directly.
+            return response.url, text
         finally:
             await page.close()
 
     @staticmethod
-    async def _ffmpeg(m3u8_url: str, output_path: Path, log=print) -> bool:
+    async def _ffmpeg(m3u8_url: str, output_path: Path, log=print, *, started=None) -> bool:
         partial = output_path.with_suffix('.part.mp4')
-        started = monotonic()
+        if started is None:
+            started = monotonic()
+        protocols = 'http,https,tcp,tls,crypto,httpproxy'
+        if Path(m3u8_url).is_absolute():
+            protocols += ',file'
         cmd = [
             "ffmpeg", "-y", "-nostdin", "-loglevel", "error",
-            "-protocol_whitelist",
-            "file,http,https,tcp,tls,crypto,httpproxy",
+            "-protocol_whitelist", protocols,
             "-i", m3u8_url,
             "-c", "copy",
             "-bsf:a", "aac_adtstoasc",

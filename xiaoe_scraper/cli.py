@@ -16,6 +16,7 @@ from pathlib import Path
 from . import __version__
 from .extractor import ExtractionError, XiaoeExtractor
 from .downloader import DEFAULT_CONCURRENCY, MAX_CONCURRENCY, XiaoeDownloader
+from .hls import DEFAULT_SEGMENTS, MAX_SEGMENTS
 
 
 def main():
@@ -45,6 +46,8 @@ def main():
     for command in (dl, al):
         command.add_argument('-j', '--concurrency', type=int, choices=range(1, MAX_CONCURRENCY + 1),
                              default=DEFAULT_CONCURRENCY, help='同时下载的视频数（默认 %(default)s）')
+        command.add_argument('-s', '--segments', type=int, choices=range(1, MAX_SEGMENTS + 1),
+                             default=DEFAULT_SEGMENTS, help='每个视频的并发分片数（默认 %(default)s，1 为 FFmpeg 直下）')
 
     args = parser.parse_args()
 
@@ -79,7 +82,7 @@ async def _cmd_all(args):
 async def _download(args, items):
     if not items:
         raise ExtractionError('课程列表为空，请重新提取。')
-    dl = XiaoeDownloader(items, args.out, cdp_url=args.cdp, concurrency=args.concurrency)
+    dl = XiaoeDownloader(items, args.out, cdp_url=args.cdp, concurrency=args.concurrency, segments=args.segments)
     stats = await dl.download_all()
     if stats['failed']:
         raise SystemExit(1)

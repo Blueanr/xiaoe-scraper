@@ -9,7 +9,7 @@ description = "One-click batch downloader for course videos on xiaoe-tech (å°é¹
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
-dependencies = ["playwright>=1.40"]
+dependencies = ["playwright>=1.40", "aiohttp>=3.10,<4"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio"]
