@@ -15,7 +15,7 @@
 - [环境要求](#环境要求)
 - [安装](#安装)
 - [完整使用流程](#完整使用流程)
-  - [第一步：启动带远程调试的 Chrome](#第一步启动带远程调试的-chrome)
+  - [第一步：启动调试浏览器](#第一步启动调试浏览器)
   - [第二步：打开课程页面并登录](#第二步打开课程页面并登录)
   - [第三步：一键下载（推荐）](#第三步一键下载推荐)
   - [第四步：分步模式（可选）](#第四步分步模式可选)
@@ -37,7 +37,7 @@
 | 工具 | 版本要求 | 检查命令 |
 |------|----------|----------|
 | Python | ≥ 3.10 | `python --version` |
-| Google Chrome | 本机已安装 | 在 Chrome 中打开 `chrome://version` |
+| Microsoft Edge 或 Google Chrome | 本机安装任一即可 | `python -m xiaoe_scraper.browser` |
 | ffmpeg | ≥ 4.0 | `ffmpeg -version` |
 
 **ffmpeg** 必须在系统的 `PATH` 中。可以从 [ffmpeg.org](https://ffmpeg.org/) 下载，或通过包管理器安装。
@@ -53,9 +53,9 @@
 1. 在项目根目录双击 **`一键安装环境.bat`**，等待显示「安装完成」。请保留同目录下的 `install.ps1`。
 2. 双击 **`启动下载器.bat`** 打开图形界面。以后只需运行启动脚本。
 
-安装脚本会检查 Python 3.10+、Tkinter、系统 Chrome 和 FFmpeg，创建或复用 `.venv`，安装 Python 依赖并验证。缺少合适的 Python 或 FFmpeg 时，脚本会通过 Windows 的 `winget` 安装 Python 3.13 或 Gyan.FFmpeg，需要联网。若系统没有 `winget`，可从 Microsoft Store 更新「应用安装程序」。
+安装脚本会检查 Python 3.10+、Tkinter、系统浏览器和 FFmpeg，创建或复用 `.venv`，安装 Python 依赖并验证。缺少合适的 Python 或 FFmpeg 时，脚本会通过 Windows 的 `winget` 安装 Python 3.13 或 Gyan.FFmpeg，需要联网。若系统没有 `winget`，可从 Microsoft Store 更新「应用安装程序」。
 
-程序通过注册表、常用安装目录和 `PATH` 查找系统已有的 Chrome。找不到时会提示并停止，不会下载 Chrome 或 Chromium。Playwright 只需安装 Python 包。将项目复制到另一台电脑时，请跳过 `.venv`，在目标电脑上重新运行安装脚本。
+程序优先使用系统已有的 **Microsoft Edge**，找不到时使用 Google Chrome。两者均未找到时会提示并停止，不会下载浏览器。Playwright 只需安装 Python 包。将项目复制到另一台电脑时，请跳过 `.venv`，在目标电脑上重新运行安装脚本。
 
 ### 手动安装
 
@@ -68,7 +68,7 @@ cd xiaoe-scraper
 python -m pip install -e .
 ```
 
-> 不需要安装任何浏览器扩展。工具通过 CDP 协议（Chrome DevTools Protocol）直接和你手动启动的 Chrome 通信。
+> 不需要安装任何浏览器扩展。工具通过 CDP 协议（Chrome DevTools Protocol）连接 Edge 或 Chrome。
 
 ---
 
@@ -79,38 +79,38 @@ python -m pip install -e .
 在项目目录的 `.venv` 中安装依赖后，双击 `启动下载器.bat`。也可以在已激活虚拟环境的终端运行 `python -m xiaoe_scraper.gui`。
 
 1. 粘贴课程链接，填写输出路径或点击「选择目录」。默认保存到当前目录下的 `videos`。
-2. 点击「启动浏览器」并登录。若端口 9222 已有调试 Chrome，程序会复用它；否则会启动独立的 Chrome 用户配置。已在调试浏览器登录时可跳过这一步。
+2. 点击「启动浏览器」并登录。若端口 9222 已有调试浏览器，程序会复用它。要从 Chrome 切换到 Edge，请先关闭占用该端口的调试 Chrome，再点击「启动浏览器」。两种浏览器使用各自独立的用户配置，首次使用 Edge 需要重新登录。
 3. 点击「开始下载」，查看日志和已处理的视频数。点击「停止下载」会取消当前任务，保留已完成的视频。再次启动同一任务会跳过已有文件。
 
 以下为命令行使用方法。
 
-### 第一步：启动带远程调试的 Chrome
+### 第一步：启动调试浏览器
 
-Chrome 默认不会对外开放调试接口，需要手动开启。
+命令行模式需要先启用浏览器的远程调试接口。以下命令均使用独立用户目录。
 
 **Windows** — 按 `Win + R`，输入：
 ```
-chrome.exe --remote-debugging-port=9222
+msedge.exe --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\xiaoe-scraper\Edge"
 ```
 
 **macOS** — 打开终端：
 ```bash
-open -a "Google Chrome" --args --remote-debugging-port=9222
+open -na "Microsoft Edge" --args --remote-debugging-port=9222 --user-data-dir="$HOME/.xiaoe-scraper/Edge"
 ```
 
 **Linux**：
 ```bash
-google-chrome --remote-debugging-port=9222
+microsoft-edge --remote-debugging-port=9222 --user-data-dir="$HOME/.xiaoe-scraper/Edge"
 ```
 
-> Chrome 136 以上版本对默认用户目录会忽略 `--remote-debugging-port`。如果上述命令无效，加上 `--user-data-dir` 参数：
+> Windows 上也可以手动启动 Chrome：
 > ```
-> chrome.exe --remote-debugging-port=9222 --user-data-dir=C:\chrome-debug-profile
+> chrome.exe --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\xiaoe-scraper\Chrome"
 > ```
 
 ### 第二步：打开课程页面并登录
 
-在新启动的 Chrome 窗口中：
+在新启动的浏览器窗口中：
 1. 打开课程链接（例如 `https://u3oz5.xetslk.com/s/xQK7I`）
 2. 如果需要登录，完成登录
 3. 确认页面已显示课程目录
@@ -124,7 +124,7 @@ python -m xiaoe_scraper all "https://u3oz5.xetslk.com/s/xQK7I" \
 ```
 
 工具会自动完成以下操作：
-- 连接到 Chrome
+- 连接到 Edge 或 Chrome
 - 自动输入课程密码
 - 滚动加载全部课程（包括虚拟滚动加载的隐藏条目）
 - 提取每个视频的标题和资源 ID
@@ -181,7 +181,7 @@ python -m xiaoe_scraper download items.json -o ./videos/
 |------|--------|------|
 | `--password`, `-p` | `""` | 课程解锁密码 |
 | `--out`, `-o` | `./videos` | 视频输出目录 |
-| `--cdp` | `http://localhost:9222` | Chrome 远程调试地址 |
+| `--cdp` | `http://localhost:9222` | Edge 或 Chrome 远程调试地址 |
 
 三个子命令：
 
@@ -199,14 +199,14 @@ python -m xiaoe_scraper download items.json -o ./videos/
 
 ```
 ┌──────────────┐    CDP 协议    ┌───────────────┐    ffmpeg    ┌────────────┐
-│   Chrome     │◄──────────────►│ xiaoe-scraper  │────────────►│  .mp4 文件 │
+│ Edge/Chrome  │◄──────────────►│ xiaoe-scraper  │────────────►│  .mp4 文件 │
 │ (9222 端口)  │                │  (Playwright)  │             │ (本地磁盘) │
 └──────────────┘                └───────────────┘             └────────────┘
 ```
 
 ### 核心流程
 
-1. **连接 Chrome** — 通过 CDP 连接到已打开的 Chrome，复用你的登录态
+1. **连接浏览器** — 通过 CDP 连接到已打开的 Edge 或 Chrome，复用你的登录态
 2. **自动解锁** — 检测页面是否需要密码，自动填写并提交
 3. **加载目录** — 专栏页滚动加载列表；`/p/course/ecourse/` 页面逐个切换子课程，展开章节并等待小节加载完成
 4. **提取数据** — 专栏页读取 `SingleItemList`，分章课程从小节中过滤出视频并按资源 ID 去重，使用当前店铺地址和课程参数生成播放页链接
@@ -237,7 +237,7 @@ xiaoe-scraper/
 │   ├── __init__.py          # 包元数据
 │   ├── __main__.py          # python -m 入口
 │   ├── cli.py               # 命令行界面
-│   ├── chrome.py            # 查找系统 Chrome
+│   ├── browser.py           # 查找系统 Edge 或 Chrome
 │   ├── gui.py               # 图形界面
 │   ├── extractor.py         # 课程元数据提取（CDP→解锁→滚动→数据提取）
 │   └── downloader.py        # m3u8 捕获 + ffmpeg 下载
@@ -257,7 +257,7 @@ xiaoe-scraper/
 
 **Q: 必须登录吗？**
 
-是的。在启动远程调试的 Chrome 中打开课程页面并登录，工具会复用你的登录态。
+是的。在启用远程调试的浏览器中打开课程页面并登录，工具会复用你的登录态。
 
 **Q: 支持哪些平台？**
 
@@ -285,7 +285,7 @@ xiaoe-scraper/
 
 | 现象 | 解决方法 |
 |------|----------|
-| `Connection refused` 连接被拒绝 | Chrome 没有以远程调试模式运行。重新按第一步启动 Chrome |
+| `Connection refused` 连接被拒绝 | 点击「启动浏览器」或按第一步启动调试浏览器 |
 | 只下载到 8 个视频 | 目录没有完全加载。确认"目录"标签页已激活，在页面手动滚动到底部再试 |
 | `ffmpeg: command not found` | 安装 ffmpeg 并确保在 PATH 中 |
 | 下载后无法播放 | 大概率是 m3u8 签名过期。大文件 (~1GB) 下载时间较长，重新运行重试该视频 |

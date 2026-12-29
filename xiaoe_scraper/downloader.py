@@ -79,7 +79,7 @@ class XiaoeDownloader:
                     ok = await self._ffmpeg(playlist, out, self.log)
                     stats['success' if ok else 'failed'] += 1
                 except PlaywrightTimeout:
-                    self.log('下载失败：未加载播放列表，请检查网络并确认当前账号能在 Chrome 中播放此视频。')
+                    self.log('下载失败：未加载播放列表，请检查网络并确认当前账号能在调试浏览器中播放此视频。')
                     stats['failed'] += 1
                 except Exception as exc:
                     self.log(f"{label} 下载失败：{exc}")

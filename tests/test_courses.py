@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from playwright.async_api import async_playwright
 
-from xiaoe_scraper.chrome import find_chrome
+from xiaoe_scraper.browser import find_browser
 from xiaoe_scraper.downloader import XiaoeDownloader, is_playlist
 from xiaoe_scraper.extractor import XiaoeExtractor, video_url
 
@@ -56,7 +56,8 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
     async def test_ecourse_expands_chapters_and_filters_nonvideo_and_duplicates(self):
         url = 'https://shop.example/p/course/ecourse/course_1'
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch(executable_path=find_chrome())
+            _, executable = find_browser()
+            browser = await pw.chromium.launch(executable_path=executable)
             page = await browser.new_page()
             await page.route('**/*', lambda route: route.fulfill(content_type='text/html', body='''
                 <div class="catalog_box">

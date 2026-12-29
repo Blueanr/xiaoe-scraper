@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import async_playwright
 
-from .chrome import find_chrome
+from .browser import find_browser
 from .downloader import XiaoeDownloader
 from .extractor import XiaoeExtractor
 
@@ -45,27 +45,29 @@ def output_folder(folder: str) -> Path:
 
 
 async def open_course(link):
-    # Reuse the same login as the downloader if Chrome is already attached.
+    # Reuse the same session as the downloader when a CDP browser is running.
     async with async_playwright() as pw:
         try:
             browser = await pw.chromium.connect_over_cdp('http://localhost:9222', timeout=3500)
         except Exception as exc:
             if 'ECONNREFUSED' not in str(exc):
                 raise RuntimeError('无法连接调试浏览器，请确认端口 9222 没有被其他程序占用。') from exc
-            profile = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'xiaoe-scraper' / 'Chrome'
-            subprocess.Popen([find_chrome(), '--remote-debugging-port=9222', f'--user-data-dir={profile}',
+            name, executable = find_browser()
+            profile = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'xiaoe-scraper' / name
+            subprocess.Popen([executable, '--remote-debugging-port=9222', f'--user-data-dir={profile}',
                               '--no-first-run', link or 'about:blank'])
-            return
+            return name
         page = await browser.contexts[0].new_page()
         if link:
             await page.goto(link, wait_until='commit', timeout=15000)
         await page.bring_to_front()
+        return '已连接的调试浏览器'
 
 
 def browser_worker(link, events):
     try:
-        asyncio.run(open_course(link))
-        events.put(('log', '请在打开的 Chrome 中登录并确认课程可以播放，然后点击「开始下载」。'))
+        name = asyncio.run(open_course(link))
+        events.put(('log', f'请在{name}中登录并确认课程可以播放，然后点击「开始下载」。'))
     except Exception as exc:
         events.put(('log', f'打开浏览器失败：{exc}'))
     finally:
@@ -168,7 +170,7 @@ class App:
         self.log.configure(yscrollcommand=scroll.set)
         self.button(panel, '打开输出目录', self.open_folder).grid(row=3, column=0, sticky='w', pady=(12, 0))
         self.button(panel, '清空日志', self.clear).grid(row=3, column=1, columnspan=2, sticky='e', pady=(12, 0))
-        self.write('请先在调试浏览器中登录课程。已登录可直接开始，已有视频会自动跳过。')
+        self.write('点击「启动浏览器」登录课程。默认使用 Edge，已连接调试浏览器时可直接开始。')
         self.url_entry.focus_set()
         root.after(100, self.drain)
 

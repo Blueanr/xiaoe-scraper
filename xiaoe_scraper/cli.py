@@ -25,24 +25,23 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
 
     # ---- extract ----
-    ext = sub.add_parser("extract", help="extract course metadata from a running Chrome")
+    ext = sub.add_parser("extract", help="extract course metadata from Edge or Chrome")
     ext.add_argument("url", help="course / column page URL")
     ext.add_argument("--password", "-p", default="", help="password to unlock the course")
-    ext.add_argument("--cdp", default="http://localhost:9222", help="Chrome CDP endpoint")
     ext.add_argument("--out", "-o", default="items.json", help="output JSON path")
 
     # ---- download ----
     dl = sub.add_parser("download", help="download videos from an items.json file")
     dl.add_argument("items_json", help="path to items.json")
     dl.add_argument("--out", "-o", default="./videos", help="output directory")
-    dl.add_argument("--cdp", default="http://localhost:9222", help="Chrome CDP endpoint")
 
     # ---- all ----
     al = sub.add_parser("all", help="extract + download in one shot")
     al.add_argument("url", help="course page URL")
     al.add_argument("--password", "-p", default="", help="course password")
     al.add_argument("--out", "-o", default="./videos", help="output directory")
-    al.add_argument("--cdp", default="http://localhost:9222", help="Chrome CDP endpoint")
+    for command in (ext, dl, al):
+        command.add_argument("--cdp", default="http://localhost:9222", help="Edge or Chrome CDP endpoint")
 
     args = parser.parse_args()
 

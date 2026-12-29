@@ -48,9 +48,9 @@ try {
     if (-not $python) { throw '找不到带有 tkinter 和 venv 的 Python 3.10+，请检查 Python 安装。' }
     Write-Host "Python: $python"
 
-    Write-Host '[2/5] 检查系统已有的 Google Chrome（不下载浏览器）...'
-    & $python -m xiaoe_scraper.chrome
-    if ($LASTEXITCODE -ne 0) { throw '无法使用本机 Chrome，请检查安装位置或将 chrome.exe 所在目录加入 PATH。' }
+    Write-Host '[2/5] 检查系统浏览器（优先使用 Edge，未找到时使用 Chrome，不下载浏览器）...'
+    & $python -m xiaoe_scraper.browser
+    if ($LASTEXITCODE -ne 0) { throw '未找到 Edge 或 Chrome，请检查安装位置或将浏览器所在目录加入 PATH。' }
 
     Write-Host '[3/5] 检查 FFmpeg...'
     if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) {
@@ -81,7 +81,7 @@ try {
     Write-Host '[5/5] 验证安装...'
     & $venv -m pip check
     if ($LASTEXITCODE -ne 0) { throw '依赖检查失败。' }
-    & $venv -c 'from xiaoe_scraper import gui, cli; print(gui.find_chrome())'
+    & $venv -c 'from xiaoe_scraper import gui, cli; print(*gui.find_browser())'
     if ($LASTEXITCODE -ne 0) { throw '下载器加载失败。' }
     Write-Host '安装完成！请双击「启动下载器.bat」。' -ForegroundColor Green
     exit 0

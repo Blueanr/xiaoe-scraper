@@ -1,5 +1,5 @@
 """
-Course data extractor — connects to a running Chrome via CDP,
+Course data extractor — connects to Edge or Chrome via CDP,
 scroll-loads the full course catalog, and extracts video metadata.
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from playwright.async_api import async_playwright, Page, TimeoutError as PlaywrightTimeout
 
-from .chrome import find_chrome
+from .browser import find_browser
 
 if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -73,7 +73,7 @@ class XiaoeExtractor:
                     raise ExtractionError('未找到可下载的视频。请确认已登录、可播放，且目录包含视频小节。')
                 return items
             except PlaywrightTimeout as exc:
-                raise ExtractionError('页面或课程目录加载超时。请在调试 Chrome 中确认已登录且能打开课程目录。') from exc
+                raise ExtractionError('页面或课程目录加载超时。请在调试浏览器中确认已登录且能打开课程目录。') from exc
             finally:
                 await page.close()
 
@@ -83,7 +83,8 @@ class XiaoeExtractor:
 
     async def _connect(self, pw) -> Page:
         if self.headless:
-            browser = await pw.chromium.launch(executable_path=find_chrome(), headless=True)
+            _, executable = find_browser()
+            browser = await pw.chromium.launch(executable_path=executable, headless=True)
             ctx = await browser.new_context()
             return await ctx.new_page()
 
