@@ -37,7 +37,7 @@
 | 工具 | 版本要求 | 检查命令 |
 |------|----------|----------|
 | Python | ≥ 3.10 | `python --version` |
-| Chrome / Edge | 最新版 | |
+| Google Chrome | 本机已安装 | 在 Chrome 中打开 `chrome://version` |
 | ffmpeg | ≥ 4.0 | `ffmpeg -version` |
 
 **ffmpeg** 必须在系统的 `PATH` 中。可以从 [ffmpeg.org](https://ffmpeg.org/) 下载，或通过包管理器安装。
@@ -48,14 +48,24 @@
 
 ## 安装
 
+### Windows 一键安装
+
+1. 在项目根目录双击 **`一键安装环境.bat`**，等待显示「安装完成」。请保留同目录下的 `install.ps1`。
+2. 双击 **`启动下载器.bat`** 打开图形界面。以后只需运行启动脚本。
+
+安装脚本会检查 Python 3.10+、Tkinter、系统 Chrome 和 FFmpeg，创建或复用 `.venv`，安装 Python 依赖并验证。缺少合适的 Python 或 FFmpeg 时，脚本会通过 Windows 的 `winget` 安装 Python 3.13 或 Gyan.FFmpeg，需要联网。若系统没有 `winget`，可从 Microsoft Store 更新「应用安装程序」。
+
+程序通过注册表、常用安装目录和 `PATH` 查找系统已有的 Chrome。找不到时会提示并停止，不会下载 Chrome 或 Chromium。Playwright 只需安装 Python 包。将项目复制到另一台电脑时，请跳过 `.venv`，在目标电脑上重新运行安装脚本。
+
+### 手动安装
+
 ```bash
 # 1. 克隆项目
-git clone https://github.com/ysheba257-lgtm/xiaoe-scraper.git
+git clone https://github.com/Blueanr/xiaoe-scraper.git
 cd xiaoe-scraper
 
-# 2. 安装依赖
-pip install -e .
-playwright install chromium
+# 2. 在当前 Python 环境中安装依赖
+python -m pip install -e .
 ```
 
 > 不需要安装任何浏览器扩展。工具通过 CDP 协议（Chrome DevTools Protocol）直接和你手动启动的 Chrome 通信。
@@ -63,6 +73,16 @@ playwright install chromium
 ---
 
 ## 完整使用流程
+
+### Windows 图形界面
+
+在项目目录的 `.venv` 中安装依赖后，双击 `启动下载器.bat`。也可以在已激活虚拟环境的终端运行 `python -m xiaoe_scraper.gui`。
+
+1. 粘贴课程链接，填写输出路径或点击「选择目录」。默认保存到当前目录下的 `videos`。
+2. 点击「启动浏览器」并登录。若端口 9222 已有调试 Chrome，程序会复用它；否则会启动独立的 Chrome 用户配置。已在调试浏览器登录时可跳过这一步。
+3. 点击「开始下载」，查看日志和已处理的视频数。点击「停止下载」会取消当前任务，保留已完成的视频。再次启动同一任务会跳过已有文件。
+
+以下为命令行使用方法。
 
 ### 第一步：启动带远程调试的 Chrome
 
@@ -137,13 +157,11 @@ python -m xiaoe_scraper extract "https://u3oz5.xetslk.com/s/xQK7I" \
     -o items.json
 ```
 
-生成的 `items.json` 包含所有课程的 id 和标题：
+生成的 `items.json` 包含视频 ID、标题和播放页地址。下载时请保留 `video_url`。若旧清单缺少这个字段，请重新提取。
 
 ```json
 [
-  {"id": "v_6a0abcb3e4b0694c5bc519ac", "name": "1.视频剪辑流程"},
-  {"id": "v_6a0abcb5e4b0694c5bc519af", "name": "2.口播视频摄影师角度"},
-  ...
+  {"id": "v_123", "name": "1.视频剪辑流程", "video_url": "https://example.h5.xiaoeknow.com/p/course/video/v_123?product_id=p_456"}
 ]
 ```
 
@@ -190,8 +208,8 @@ python -m xiaoe_scraper download items.json -o ./videos/
 
 1. **连接 Chrome** — 通过 CDP 连接到已打开的 Chrome，复用你的登录态
 2. **自动解锁** — 检测页面是否需要密码，自动填写并提交
-3. **虚拟滚动加载** — 小鹅通页面一次只渲染约 8 条课程，工具反复滚到底部，触发 API 分页加载，直到全部 68 条出现
-4. **提取数据** — 从 Vue 2 组件树中直接读取 `SingleItemList`，获取资源 ID 和标题
+3. **加载目录** — 专栏页滚动加载列表；`/p/course/ecourse/` 页面逐个切换子课程，展开章节并等待小节加载完成
+4. **提取数据** — 专栏页读取 `SingleItemList`，分章课程从小节中过滤出视频并按资源 ID 去重，使用当前店铺地址和课程参数生成播放页链接
 5. **边采边下** — 逐个打开视频页，拦截 `.m3u8` 网络请求，立刻用 ffmpeg 下载（m3u8 签名约 10 分钟过期）
 
 ---
@@ -219,8 +237,13 @@ xiaoe-scraper/
 │   ├── __init__.py          # 包元数据
 │   ├── __main__.py          # python -m 入口
 │   ├── cli.py               # 命令行界面
+│   ├── chrome.py            # 查找系统 Chrome
+│   ├── gui.py               # 图形界面
 │   ├── extractor.py         # 课程元数据提取（CDP→解锁→滚动→数据提取）
 │   └── downloader.py        # m3u8 捕获 + ffmpeg 下载
+├── 一键安装环境.bat          # Windows 安装入口
+├── install.ps1              # 环境检查和依赖安装
+├── 启动下载器.bat            # Windows 图形界面入口
 ├── README.md                # 项目文档
 ├── LICENSE                  # MIT 许可证
 ├── requirements.txt         # 依赖列表
@@ -242,7 +265,7 @@ xiaoe-scraper/
 
 **Q: 能下载其他内容吗（PDF、音频）？**
 
-目前仅支持视频。提取器会抓取所有条目，你可以修改下载器来支持其他类型。
+目前仅支持视频。分章课程中的文档和题库会自动跳过。
 
 **Q: 为什么不直接调 API？**
 

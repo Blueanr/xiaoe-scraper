@@ -5,17 +5,22 @@ and downloads via ffmpeg immediately (before signed URLs expire).
 from __future__ import annotations
 
 import asyncio
-import json
-import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from playwright.async_api import async_playwright, Page
+from playwright.async_api import async_playwright, BrowserContext, TimeoutError as PlaywrightTimeout
 
-if sys.platform == "win32":
+if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
+def is_playlist(url: str) -> bool:
+    # Segment names can also contain '.m3u8', e.g. main.m3u8_148.ts.
+    return urlsplit(url).path.lower().endswith('.m3u8')
 
 
 def sanitize_filename(name: str) -> str:
@@ -32,11 +37,15 @@ class XiaoeDownloader:
         output_dir: str | Path,
         cdp_url: str = "http://localhost:9222",
         concurrency: int = 1,
+        log: Callable[[str], None] = print,
+        progress: Callable[[int, int], None] | None = None,
     ):
         self.items = items
         self.output_dir = Path(output_dir)
         self.cdp_url = cdp_url
         self.concurrency = concurrency
+        self.log = log
+        self.progress = progress
 
     # ------------------------------------------------------------------
     # public API
@@ -49,56 +58,38 @@ class XiaoeDownloader:
         async with async_playwright() as pw:
             browser = await pw.chromium.connect_over_cdp(self.cdp_url)
             ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
-            pages = ctx.pages
-            page = pages[0] if pages else await ctx.new_page()
-
-            # m3u8 capture
-            m3u8 = [None]
-
-            def on_request(request):
-                if ".m3u8" in request.url:
-                    m3u8[0] = request.url
-
-            page.on("request", on_request)
-
             stats = {"success": 0, "failed": 0, "skipped": 0}
 
             for i, item in enumerate(self.items):
-                rid = item.get("id", "")
                 name = item.get("name", f"video_{i + 1}")
                 title = sanitize_filename(name)
                 fname = f"{i + 1:02d}_{title}.mp4"
                 out = self.output_dir / fname
 
-                if out.exists():
-                    print(f"[{i + 1}/{len(self.items)}] {name}  (skip — exists)")
-                    stats["skipped"] += 1
-                    continue
-
-                m3u8[0] = None
-
+                label = f"[{i + 1}/{len(self.items)}] {name}"
                 try:
-                    url = item.get("video_url") or self._build_url(rid)
-                    await page.goto(url, wait_until="networkidle", timeout=30000)
-                    await asyncio.sleep(3)
-
-                    if m3u8[0]:
-                        print(f"[{i + 1}/{len(self.items)}] {name}")
-                        ok = self._ffmpeg(m3u8[0], out)
-                        if ok:
-                            stats["success"] += 1
-                        else:
-                            stats["failed"] += 1
-                    else:
-                        print(f"[{i + 1}/{len(self.items)}] {name}  (no m3u8)")
-                        stats["failed"] += 1
+                    if out.is_file() and out.stat().st_size:
+                        self.log(f"{label}（已存在，跳过）")
+                        stats['skipped'] += 1
+                        continue
+                    self.log(label)
+                    if not item.get('video_url'):
+                        raise ValueError('清单缺少 video_url，请重新提取课程目录。')
+                    playlist = await self._get_playlist(ctx, item['video_url'])
+                    ok = await self._ffmpeg(playlist, out, self.log)
+                    stats['success' if ok else 'failed'] += 1
+                except PlaywrightTimeout:
+                    self.log('下载失败：未加载播放列表，请检查网络并确认当前账号能在 Chrome 中播放此视频。')
+                    stats['failed'] += 1
                 except Exception as exc:
-                    print(f"[{i + 1}/{len(self.items)}] {name}  ERROR: {exc}")
+                    self.log(f"{label} 下载失败：{exc}")
                     stats["failed"] += 1
+                finally:
+                    if self.progress:
+                        self.progress(sum(stats.values()), len(self.items))
 
-            print(
-                f"\nDone — success: {stats['success']}, "
-                f"failed: {stats['failed']}, skipped: {stats['skipped']}"
+            self.log(
+                f"下载结束：成功 {stats['success']}，失败 {stats['failed']}，跳过 {stats['skipped']}"
             )
             return stats
 
@@ -107,33 +98,56 @@ class XiaoeDownloader:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _build_url(resource_id: str) -> str:
-        # fallback — items from extractor should already carry video_url
-        return f"https://appj38rwidh9532.h5.xet.pomoho.com/p/course/video/{resource_id}"
+    async def _get_playlist(ctx: BrowserContext, url: str) -> str:
+        page = await ctx.new_page()
+        try:
+            async with page.expect_response(
+                lambda response: response.ok and response.request.method == 'GET' and is_playlist(response.url),
+                timeout=30000,
+            ) as playlist:
+                await page.goto(url, wait_until='domcontentloaded', timeout=30000)
+            return (await playlist.value).url
+        finally:
+            await page.close()
 
     @staticmethod
-    def _ffmpeg(m3u8_url: str, output_path: Path) -> bool:
+    async def _ffmpeg(m3u8_url: str, output_path: Path, log=print) -> bool:
+        partial = output_path.with_suffix('.part.mp4')
         cmd = [
-            "ffmpeg", "-y",
+            "ffmpeg", "-y", "-nostdin", "-loglevel", "error",
             "-protocol_whitelist",
             "file,http,https,tcp,tls,crypto,httpproxy",
             "-i", m3u8_url,
             "-c", "copy",
             "-bsf:a", "aac_adtstoasc",
-            str(output_path),
+            str(partial),
         ]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
-            if result.returncode == 0:
-                size_mb = os.path.getsize(output_path) / (1024 * 1024)
-                print(f"  [OK] {size_mb:.1f} MB")
+            process = await asyncio.create_subprocess_exec(
+                *cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+            )
+            try:
+                _, stderr = await asyncio.wait_for(process.communicate(), timeout=3600)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
+                if process.returncode is None:
+                    process.kill()
+                await process.communicate()
+                raise
+            if process.returncode == 0 and partial.stat().st_size:
+                partial.replace(output_path)
+                size_mb = output_path.stat().st_size / (1024 * 1024)
+                log(f"下载完成：{size_mb:.1f} MB")
                 return True
-            err_lines = result.stderr.strip().split("\n")[-3:]
-            print(f"  [FAIL] {' | '.join(err_lines)}")
+            error = stderr.decode('utf-8', errors='replace')
+            err_lines = re.sub(r'https?://\S+', '[URL]', error).strip().split("\n")[-3:]
+            log(f"下载失败：{' | '.join(err_lines)}")
             return False
-        except subprocess.TimeoutExpired:
-            print("  [FAIL] timeout (>1 h)")
+        except asyncio.TimeoutError:
+            log("下载失败：超时（超过 1 小时）")
             return False
         except Exception as exc:
-            print(f"  [FAIL] {exc}")
+            log(f"下载失败：{exc}")
             return False
+        finally:
+            partial.unlink(missing_ok=True)

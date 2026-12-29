@@ -1,6 +1,6 @@
 [build-system]
 requires = ["setuptools>=64", "wheel"]
-build-backend = "setuptools.backends._legacy:_Backend"
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "xiaoe-scraper"
@@ -16,3 +16,6 @@ dev = ["pytest", "pytest-asyncio"]
 
 [project.scripts]
 xiaoe-scraper = "xiaoe_scraper.cli:main"
+
+[tool.setuptools]
+packages = ["xiaoe_scraper"]

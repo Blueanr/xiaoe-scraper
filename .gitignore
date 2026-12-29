@@ -11,3 +11,4 @@ items.json
 *.json
 !package.json
 .env
+.venv/
