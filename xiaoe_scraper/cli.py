@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import __version__
 from .extractor import ExtractionError, XiaoeExtractor
-from .downloader import XiaoeDownloader
+from .downloader import DEFAULT_CONCURRENCY, MAX_CONCURRENCY, XiaoeDownloader
 
 
 def main():
@@ -42,6 +42,9 @@ def main():
     al.add_argument("--out", "-o", default="./videos", help="output directory")
     for command in (ext, dl, al):
         command.add_argument("--cdp", default="http://localhost:9222", help="Edge or Chrome CDP endpoint")
+    for command in (dl, al):
+        command.add_argument('-j', '--concurrency', type=int, choices=range(1, MAX_CONCURRENCY + 1),
+                             default=DEFAULT_CONCURRENCY, help='同时下载的视频数（默认 %(default)s）')
 
     args = parser.parse_args()
 
@@ -76,7 +79,7 @@ async def _cmd_all(args):
 async def _download(args, items):
     if not items:
         raise ExtractionError('课程列表为空，请重新提取。')
-    dl = XiaoeDownloader(items, args.out, cdp_url=args.cdp)
+    dl = XiaoeDownloader(items, args.out, cdp_url=args.cdp, concurrency=args.concurrency)
     stats = await dl.download_all()
     if stats['failed']:
         raise SystemExit(1)

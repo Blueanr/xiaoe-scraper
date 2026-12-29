@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import async_playwright
 
 from .browser import find_browser
-from .downloader import XiaoeDownloader
+from .downloader import DEFAULT_CONCURRENCY, MAX_CONCURRENCY, XiaoeDownloader
 from .extractor import XiaoeExtractor
 
 
@@ -74,7 +74,7 @@ def browser_worker(link, events):
         events.put(('browser', None))
 
 
-async def download(link, folder, events):
+async def download(link, folder, events, concurrency):
     def log(message):
         events.put(('log', message))
 
@@ -88,20 +88,21 @@ async def download(link, folder, events):
         items = await XiaoeExtractor(link, log=log).extract()
         log(f'已提取 {len(items)} 个视频，保存至 {folder.resolve()}')
         progress(0, len(items))
-        return await XiaoeDownloader(items, folder, log=log, progress=progress).download_all()
+        downloader = XiaoeDownloader(items, folder, concurrency=concurrency, log=log, progress=progress)
+        return await downloader.download_all()
     except Exception as exc:
         if 'ECONNREFUSED' in str(exc) or 'connect_over_cdp' in str(exc):
             raise RuntimeError('无法连接调试浏览器。请点击「启动浏览器」，登录课程后重试。') from exc
         raise
 
 
-def worker(link, folder, events):
+def worker(link, folder, events, concurrency=DEFAULT_CONCURRENCY):
     # All Playwright and FFmpeg work stays on this thread. Only Tk reads events.
     async def run():
         loop = asyncio.get_running_loop()
         task = asyncio.current_task()
         events.put(('ready', lambda: loop.call_soon_threadsafe(task.cancel)))
-        return await download(link, folder, events)
+        return await download(link, folder, events, concurrency)
 
     try:
         stats = asyncio.run(run())
@@ -119,8 +120,8 @@ class App:
         self.root = root
         root.title('小鹅通课程下载器')
         root.configure(bg=BG)
-        root.minsize(640, 500)
-        root.geometry('780x580')
+        root.minsize(640, 550)
+        root.geometry('780x630')
         root.columnconfigure(0, weight=1)
         root.rowconfigure(2, weight=1)
         root.protocol('WM_DELETE_WINDOW', self.close)
@@ -148,8 +149,18 @@ class App:
         self.paste_btn.grid(row=0, column=2, padx=(12, 0))
         self.browse_btn = self.button(form, '选择目录', self.browse)
         self.browse_btn.grid(row=1, column=2, padx=(12, 0))
+        tk.Label(form, text='并发下载', font=(FONT, 10, 'bold'), bg='white', fg=INK).grid(
+            row=2, column=0, sticky='w', pady=8)
+        options = tk.Frame(form, bg='white')
+        options.grid(row=2, column=1, columnspan=2, sticky='w')
+        self.jobs = ttk.Combobox(options, state='readonly', width=4, font=(FONT, 11),
+                                 values=list(range(1, MAX_CONCURRENCY + 1)))
+        self.jobs.set(DEFAULT_CONCURRENCY)
+        self.jobs.pack(side='left')
+        tk.Label(options, text='个视频同时下载，网络不稳定时可调低', bg='white', fg=MUTED,
+                 font=(FONT, 10)).pack(side='left', padx=10)
         self.start_btn = self.button(form, '开始下载', self.start, BLUE, 'white')
-        self.start_btn.grid(row=2, column=0, columnspan=3, sticky='ew', pady=(12, 0))
+        self.start_btn.grid(row=3, column=0, columnspan=3, sticky='ew', pady=(12, 0))
         self.fields = [self.url_entry, self.path_entry, self.paste_btn, self.browse_btn, self.browser]
 
         panel = tk.Frame(root, bg='white', padx=20, pady=16)
@@ -243,6 +254,8 @@ class App:
             self.write(str(exc))
             return
         self.running = True
+        concurrency = int(self.jobs.get())
+        self.jobs.configure(state='disabled')
         for field in self.fields:
             field.configure(state='disabled')
         self.start_btn.configure(text='停止下载', bg=RED, command=self.stop, state='disabled')
@@ -251,7 +264,7 @@ class App:
         self.count.set('')
         self.bar.configure(mode='indeterminate', value=0)
         self.bar.start(15)
-        threading.Thread(target=worker, args=(link, folder, self.events), daemon=True).start()
+        threading.Thread(target=worker, args=(link, folder, self.events, concurrency), daemon=True).start()
 
     def stop(self):
         if self.cancel:
@@ -304,6 +317,7 @@ class App:
                 if data == '已停止':
                     self.write('已停止，已完成的视频会保留。')
                 self.start_btn.configure(text='开始下载', bg=BLUE, command=self.start, state='normal')
+                self.jobs.configure(state='readonly')
                 for field in self.fields:
                     field.configure(state='normal')
         self.root.after(100, self.drain)
